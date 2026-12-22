@@ -132,7 +132,7 @@ class HomePage(Frame):
         self.imglabel = Label(self, text="Preview", font=("Consolas 10"))
         self.imglabel.grid(row=2, columnspan=2, sticky="w", padx=3, pady=3)
 
-        self.img = ImageTk.PhotoImage(Image.open("defimg.png").resize((490, 450), Image.ANTIALIAS))
+        self.img = ImageTk.PhotoImage(Image.open("defimg.png").resize((490, 450), Image.Resampling.LANCZOS))
         self.imgpanel = Label(self, image=self.img)
         self.imgpanel.grid(row=3, columnspan=2, padx=15, pady=3)
         # The Exit Button
@@ -184,7 +184,7 @@ class HomePage(Frame):
         self.imagepathdisplay.configure(fg="black")
         self.imagepathdisplay.delete(0, END)
         self.imagepathdisplay.insert(0, filename)
-        img = img.resize((490, 450), Image.ANTIALIAS)
+        img = img.resize((490, 450), Image.Resampling.LANCZOS)
         img = ImageTk.PhotoImage(img)
         self.imgpanel.configure(image=img)
         self.img = img
@@ -224,7 +224,7 @@ class StagesFrame(Frame):
         self.stagelabel = Label(self, relief=GROOVE, text=self.stagesdict[self.currentstage], font=("Consolas 14"),
                                 bg="lightblue")
         self.stagelabel.grid(row=0, columnspan=4, sticky="ew")
-        self.img = ImageTk.PhotoImage(Image.open("defimg.png").resize((490, 490), Image.ANTIALIAS))
+        self.img = ImageTk.PhotoImage(Image.open("defimg.png").resize((490, 490), Image.Resampling.LANCZOS))
         self.imgpanel = Label(self, image=self.img)
         self.imgpanel.grid(row=1, columnspan=4, padx=15, pady=10)
         #Home button
@@ -246,7 +246,7 @@ class StagesFrame(Frame):
     the user. This then loads the selected image in the Initial Image stage'''
     def setselectedimgpath(self):
         self.initimagepath = self.controller.frameslist[HomePage].selectedimagepath
-        img = ImageTk.PhotoImage(Image.open(self.initimagepath).resize((490, 490), Image.ANTIALIAS))
+        img = ImageTk.PhotoImage(Image.open(self.initimagepath).resize((490, 490), Image.Resampling.LANCZOS))
         self.imgpanel.configure(image=img)
         self.img = img
 
@@ -279,7 +279,7 @@ class StagesFrame(Frame):
             currstageimgpath = self.initimagepath
         else:
             currstageimgpath = "StagesImages/" + str(self.currentstage - 1) + ".jpg"
-        img = ImageTk.PhotoImage(Image.open(currstageimgpath).resize((490, 490), Image.ANTIALIAS))
+        img = ImageTk.PhotoImage(Image.open(currstageimgpath).resize((490, 490), Image.Resampling.LANCZOS))
         self.imgpanel.configure(image=img)
         self.img = img
 
@@ -294,7 +294,7 @@ class StagesFrame(Frame):
         self.currentstage += 1
         self.stagelabel['text'] = self.stagesdict[self.currentstage]
         currstageimgpath = "StagesImages/" + str(self.currentstage - 1) + ".jpg"
-        img = ImageTk.PhotoImage(Image.open(currstageimgpath).resize((490, 490), Image.ANTIALIAS))
+        img = ImageTk.PhotoImage(Image.open(currstageimgpath).resize((490, 490), Image.Resampling.LANCZOS))
         self.imgpanel.configure(image=img)
         self.img = img
 

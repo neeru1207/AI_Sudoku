@@ -1,11 +1,11 @@
-'''This class takes an input paramater modeltype. If the modeltype is CNN then initialization of
-and prediction by the CNN are carried out else the KNN algorithm. This class also preprocesses the grid cell
-by blackfilling the outer layers and centering the bounding box of the number'''
+'''This class takes an input parameter modeltype. If the modeltype is CNN then initialization of
+and prediction by the CNN are carried out else the KNN algorithm. This class also preprocesses
+each grid cell by removing grid-line borders and centering the digit into a 28x28 canvas.'''
 import numpy as np
 import cv2
-import tensorflow as tf
 import os
 import pickle
+
 
 class DigitRecognizer:
 
@@ -14,105 +14,115 @@ class DigitRecognizer:
         self.writeimg = True
         self.modeltype = modeltype
         if modeltype == "CNN":
+            import tensorflow as tf
+            model_path = "cnn.keras" if os.path.exists("cnn.keras") else "cnn.hdf5"
             try:
-                self.model = tf.keras.models.load_model("cnn.hdf5")
-            except:
-                raise Exception("cnn.hdf5 not found!")
+                self.model = tf.keras.models.load_model(model_path)
+            except Exception as e:
+                raise Exception(f"Failed to load CNN model ({model_path}): {e}")
         elif modeltype == "KNN":
             try:
-                self.model = pickle.load(open("knn.sav", 'rb'))
-            except:
-                raise Exception("knn.sav not found!")
+                with open("knn.sav", "rb") as f:
+                    self.model = pickle.load(f)
+            except Exception as e:
+                raise Exception(f"knn.sav not found or unreadable: {e}")
 
-    '''This function takes a preprocessed image and
-    returns the prediction made on the image by the CNN or KNN based on the modeltype'''
-    def make_prediction(self, imgpath):
-        try:
-            cleanedimg = cv2.imread(imgpath, 0)
-        except:
-            raise Exception("Invalid Image path!")
+    '''This function takes a preprocessed 28x28 image (file path or numpy array) and
+    returns the predicted digit (1-9) made by the CNN or KNN based on the modeltype'''
+    def make_prediction(self, img_or_path):
+        if isinstance(img_or_path, np.ndarray):
+            cleanedimg = img_or_path.astype(np.uint8)
+        else:
+            cleanedimg = cv2.imread(img_or_path, 0)
+            if cleanedimg is None:
+                raise Exception("Invalid Image path!")
+
+        if cleanedimg.shape != (28, 28):
+            cleanedimg = cv2.resize(cleanedimg, (28, 28), interpolation=cv2.INTER_AREA)
+
         if self.modeltype == "CNN":
-            lis = [cleanedimg]
-            lis = np.reshape(lis, (1, 28, 28, 1))
-            idx = None
-            pred = self.model.predict(lis)
-            for i in range(len(pred[0])):
-                if pred[0][i] > 0:
-                    idx = i
-                    break
-            return idx
+            arr = cleanedimg.astype(np.float32) / 255.0
+            arr = np.reshape(arr, (1, 28, 28, 1))
+            pred = self.model.predict(arr, verbose=0)[0]
+            # Sudoku digits are 1-9; ignore class 0
+            return int(np.argmax(pred[1:]) + 1)
         elif self.modeltype == "KNN":
-            cleanedimg = cleanedimg.reshape(1, -1)
-            prediction = self.model.predict(cleanedimg)[0]
-            return prediction
+            flat = cleanedimg.astype(np.float32).reshape(1, -1)
+            prediction = self.model.predict(flat)[0]
+            return int(prediction)
 
-    '''This function takes the cell image as input, cleans the image, fills holes,
-    finds the bounding box containing the digit, centers the bounding box and returns a vector
-    of size 1600 (as the size of each cell is 40X40)'''
+    '''Removes border-touching grid lines, isolates the centered digit, scales it to fit
+    a 20x20 box while preserving aspect ratio, and centers it in a 28x28 uint8 canvas.'''
     def preprocess_image(self, img):
-        rows = np.shape(img)[0]
+        work = np.copy(img).astype(np.uint8)
+        _, work = cv2.threshold(work, 127, 255, cv2.THRESH_BINARY)
+        h, w = work.shape[:2]
 
-        #First we need to remove the outermost white pixels.
-        #This can be achieved by flood filling with some of the outer points as seeds.
-        #After looking at the cell images, I concluded that it's enough if we
-        #Flood fill with all the points from the three outermost layers as seeds
-        for i in range(rows):
-            #Floodfilling the outermost layer
-            cv2.floodFill(img, None, (0, i), 0)
-            cv2.floodFill(img, None, (i, 0), 0)
-            cv2.floodFill(img, None, (rows-1, i), 0)
-            cv2.floodFill(img, None, (i, rows-1), 0)
-            #Floodfilling the second outermost layer
-            cv2.floodFill(img, None, (1, i), 1)
-            cv2.floodFill(img, None, (i, 1), 1)
-            cv2.floodFill(img, None, (rows - 2, i), 1)
-            cv2.floodFill(img, None, (i, rows - 2), 1)
+        # Clear outer 2-pixel rim so grid lines are guaranteed to touch the border
+        rim = max(2, min(h, w) // 16)
+        work[:rim, :] = 0
+        work[-rim:, :] = 0
+        work[:, :rim] = 0
+        work[:, -rim:] = 0
+
+        # Remove connected components touching the new inner border (residual grid lines)
+        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(work, connectivity=8)
+        cleaned = np.zeros_like(work)
+        min_area = max(12, int(0.006 * h * w))
+        max_area = int(0.45 * h * w)
+        margin = max(2, min(h, w) // 12)
+
+        kept_boxes = []
+        for lbl in range(1, num_labels):
+            x, y, bw, bh, area = stats[lbl]
+            cx, cy = centroids[lbl]
+            if area < min_area or area > max_area:
+                continue
+            # Discard components that touch the cell border (grid line remnants)
+            touches_edge = (x <= rim) or (y <= rim) or (x + bw >= w - rim) or (y + bh >= h - rim)
+            if touches_edge:
+                continue
+            # Keep components whose centroid lies reasonably inside the cell
+            if margin <= cx <= (w - margin) and margin <= cy <= (h - margin):
+                cleaned[labels == lbl] = 255
+                kept_boxes.append((x, y, x + bw, y + bh))
+
         if self.writeimg:
             try:
                 os.remove("StagesImages/14.jpg")
-            except:
+            except OSError:
                 pass
-            cv2.imwrite("StagesImages/14.jpg", img)
-        #Finding the bounding box of the number in the cell
-        rowtop = None
-        rowbottom = None
-        colleft = None
-        colright = None
-        thresholdBottom = 50
-        thresholdTop = 50
-        thresholdLeft = 50
-        thresholdRight = 50
-        center = rows // 2
-        for i in range(center, rows):
-            if rowbottom is None:
-                temp = img[i]
-                if sum(temp) < thresholdBottom or i == rows-1:
-                    rowbottom = i
-            if rowtop is None:
-                temp = img[rows-i-1]
-                if sum(temp) < thresholdTop or i == rows-1:
-                    rowtop = rows-i-1
-            if colright is None:
-                temp = img[:, i]
-                if sum(temp) < thresholdRight or i == rows-1:
-                    colright = i
-            if colleft is None:
-                temp = img[:, rows-i-1]
-                if sum(temp) < thresholdLeft or i == rows-1:
-                    colleft = rows-i-1
+            cv2.imwrite("StagesImages/14.jpg", cleaned)
 
-        # Centering the bounding box's contents
-        newimg = np.zeros(np.shape(img))
-        startatX = (rows + colleft - colright)//2
-        startatY = (rows - rowbottom + rowtop)//2
-        for y in range(startatY, (rows + rowbottom - rowtop)//2):
-            for x in range(startatX, (rows - colleft + colright)//2):
-                newimg[y, x] = img[rowtop + y - startatY, colleft + x - startatX]
+        if not kept_boxes:
+            newimg = np.zeros((28, 28), dtype=np.uint8)
+        else:
+            x1 = min(b[0] for b in kept_boxes)
+            y1 = min(b[1] for b in kept_boxes)
+            x2 = max(b[2] for b in kept_boxes)
+            y2 = max(b[3] for b in kept_boxes)
+            roi = cleaned[y1:y2, x1:x2]
+            rh, rw = roi.shape[:2]
+
+            # Reject very small or overly flat noise artifacts
+            if rh < max(6, int(0.22 * h)) or rw < 2:
+                newimg = np.zeros((28, 28), dtype=np.uint8)
+            else:
+                # Scale preserving aspect ratio so the longer side is 20px (MNIST convention)
+                scale = 20.0 / max(rh, rw)
+                new_w = max(1, int(round(rw * scale)))
+                new_h = max(1, int(round(rh * scale)))
+                resized = cv2.resize(roi, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+                newimg = np.zeros((28, 28), dtype=np.uint8)
+                y_off = (28 - new_h) // 2
+                x_off = (28 - new_w) // 2
+                newimg[y_off:y_off + new_h, x_off:x_off + new_w] = resized
 
         if self.writeimg:
             try:
                 os.remove("StagesImages/15.jpg")
-            except:
+            except OSError:
                 pass
             cv2.imwrite("StagesImages/15.jpg", newimg)
             self.writeimg = False
