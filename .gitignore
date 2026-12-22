@@ -1,4 +1,8 @@
 .idea/
+.venv/
+__pycache__/
 mnist_dataset/
 CleanedBoardCells/
 BoardCells/
+knn.sav
+cnn.keras

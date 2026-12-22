@@ -114,7 +114,7 @@ class BoardExtractor:
                 c = line[0][0] / np.sin(line[0][1])
                 cv2.line(img, (0, int(c)), (width, int(m * width + c)), 255)
             else:
-                cv2.line(img, (line[0][0], 0), (line[0][0], height), 255)
+                cv2.line(img, (int(line[0][0]), 0), (int(line[0][0]), height), 255)
             return img
 
         # Draw and display all the lines
@@ -342,27 +342,30 @@ class BoardExtractor:
         bottomedgelensq = (ptBottomRight[0] - ptBottomLeft[0])**2 + (ptBottomLeft[1] - ptBottomRight[1])**2
         maxlength = int(max(leftedgelensq, rightedgelensq, bottomedgelensq, topedgelensq)**0.5)
 
+        # Sort the 4 detected corners spatially (top-left, top-right, bottom-right, bottom-left)
+        # so slight tilt or line-order swaps never rotate or mirror the warped board
+        pts = [ptTopLeft, ptTopRight, ptBottomRight, ptBottomLeft]
+        ptTopLeft = min(pts, key=lambda p: p[0] + p[1])
+        ptBottomRight = max(pts, key=lambda p: p[0] + p[1])
+        ptTopRight = max(pts, key=lambda p: p[0] - p[1])
+        ptBottomLeft = min(pts, key=lambda p: p[0] - p[1])
+
         #Correcting the skewed perspective
-        src = [(0, 0)] * 4
-        dst = [(0, 0)] * 4
-        src[0] = ptTopLeft[:]
-        dst[0] = (0, 0)
-        src[1] = ptTopRight[:]
-        dst[1] = (maxlength - 1, 0)
-        src[2] = ptBottomRight[:]
-        dst[2] = (maxlength - 1, maxlength - 1)
-        src[3] = ptBottomLeft[:]
-        dst[3] = (0, maxlength - 1)
-        src = np.array(src).astype(np.float32)
-        dst = np.array(dst).astype(np.float32)
+        src = np.array([ptTopLeft, ptTopRight, ptBottomRight, ptBottomLeft], dtype=np.float32)
+        dst = np.array([
+            (0, 0),
+            (maxlength - 1, 0),
+            (maxlength - 1, maxlength - 1),
+            (0, maxlength - 1),
+        ], dtype=np.float32)
         self.extractedgrid = cv2.warpPerspective(self.originalimage, cv2.getPerspectiveTransform(src, dst), (maxlength, maxlength))
         try:
             os.remove("StagesImages/11.jpg")
         except:
             pass
         cv2.imwrite("StagesImages/11.jpg", self.extractedgrid)
-        # Resizing the grid to a 252X252 size because MNIST has 28X28 images
-        self.extractedgrid = cv2.resize(self.extractedgrid, (252, 252))
+        # Resizing the grid to 450x450 (50x50 per cell) for cleaner per-cell thresholding
+        self.extractedgrid = cv2.resize(self.extractedgrid, (450, 450))
 
     '''This function thresholds, inverts, slices the grid into 81 pieces and returns the 2D array
     of cell images'''
@@ -373,8 +376,8 @@ class BoardExtractor:
         edge = np.shape(grid)[0]
         celledge = edge // 9
 
-        #Adaptive thresholding the cropped grid and inverting it
-        grid = cv2.bitwise_not(cv2.adaptiveThreshold(grid, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 101, 1))
+        # Adaptive thresholding with a local window so shaded/colored 3x3 blocks don't wash out digits
+        grid = cv2.adaptiveThreshold(grid, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 19, 7)
         try:
             os.remove("StagesImages/12.jpg")
         except:
